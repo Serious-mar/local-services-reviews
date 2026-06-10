@@ -1,0 +1,184 @@
+LOCAL SERVICES REVIEWS – DOKUMENTACJA PROJEKTU (wersja do wklejenia do Worda)
+
+1. Wstęp
+Cel projektu
+Projekt przedstawia platformę do recenzji i rekomendacji lokalnych usług (restauracje, sklepy, usługi, atrakcje turystyczne). Użytkownik może przeglądać miejsca, filtrować wyniki (kategoria, miasto, minimalna ocena), otwierać szczegóły miejsca i dodawać recenzje z oceną 1–5.
+
+Zakres
+- Backend REST API + baza danych (PostgreSQL)
+- Frontend (aplikacja webowa React)
+- Wdrożenie na darmowych zasobach chmurowych (AWS Free Tier)
+- Automatyzacja wdrożeń poprzez prosty pipeline CI/CD (GitHub Actions)
+- Podstawowe elementy monitoringu i bezpieczeństwa (CloudWatch + Security Groups)
+
+
+2. Wybór platformy chmurowej
+Wybrana platforma: AWS Free Tier
+
+Uzasadnienie:
+- AWS udostępnia w ramach Free Tier darmowe lub limitowane usługi potrzebne do zbudowania kompletnej aplikacji webowej:
+  - EC2: instancja t2/t3.micro (np. 750h/mies.) – uruchomienie aplikacji
+  - RDS: PostgreSQL db.t3.micro (np. 750h/mies.) – relacyjna baza danych
+  - S3: przechowywanie plików (opcjonalnie: zdjęcia miejsc lub statyczny frontend)
+  - CloudWatch: metryki i podstawowe logi
+- Łatwo wykazać praktyczne zastosowanie usług chmurowych: skalowalność (możliwość rozbudowy), monitoring, automatyzacja wdrożeń.
+
+Ograniczenia:
+- Niewielkie zasoby (1GB RAM w micro) – ograniczona wydajność przy większym ruchu.
+- Limity transferu i przestrzeni dyskowej w usługach Free Tier.
+- Należy pilnować typów instancji i usług, aby nie przekroczyć darmowych limitów.
+
+
+3. Architektura rozwiązania
+Opis architektury
+System składa się z trzech głównych warstw:
+- Frontend (React) – interfejs użytkownika w przeglądarce
+- Backend (Node.js + Express) – REST API obsługujące logikę biznesową
+- Baza danych (PostgreSQL) – trwałe przechowywanie miejsc i recenzji
+
+Komponenty chmurowe (AWS):
+- EC2 (t3.micro):
+  - uruchamia backend (API)
+  - uruchamia frontend (statyczny build)
+  - logowanie do plików/procesów i integracja z CloudWatch (opcjonalnie agent)
+- RDS (PostgreSQL db.t3.micro):
+  - przechowuje dane (places, reviews)
+  - dostęp ograniczony tylko do EC2 (Security Group)
+- CloudWatch:
+  - metryki instancji EC2 (CPU, sieć)
+  - (opcjonalnie) logi aplikacji, analiza dostępności
+
+Schemat przepływu (do diagramu):
+Użytkownik (przeglądarka) -> Frontend (React) -> Backend (Express /api) -> RDS (PostgreSQL)
+Monitoring: EC2 -> CloudWatch
+
+
+4. Implementacja
+4.1. Stos technologiczny
+- Backend: Node.js 20, Express, pg (node-postgres), walidacja Zod, logowanie pino/pino-http
+- Frontend: React + Vite + TypeScript
+- Baza: PostgreSQL (lokalnie przez Docker, w chmurze przez RDS)
+
+4.2. Model danych
+Tabela places:
+- id (UUID, PK)
+- name, category, city, address, description
+- created_at
+
+Tabela reviews:
+- id (UUID, PK)
+- place_id (FK do places)
+- author_name, rating (1–5), comment
+- created_at
+
+Walidacja:
+- Backend waliduje dane wejściowe (Zod) oraz baza wymusza zakres ocen (CHECK rating 1..5).
+
+4.3. Endpointy API
+- GET /api/health
+  - sprawdza dostępność backendu i połączenia z bazą
+- GET /api/places?q=&city=&category=&minRating=
+  - lista miejsc + statystyki (avg_rating, reviews_count) + filtrowanie
+- GET /api/places/:id
+  - szczegóły miejsca i lista recenzji
+- POST /api/places/:id/reviews
+  - dodanie recenzji (author_name, rating, comment)
+
+
+5. Wdrożenie (AWS Free Tier – przykład)
+5.1. RDS (PostgreSQL)
+- Utworzenie instancji PostgreSQL (db.t3.micro)
+- Ustawienie hasła i nazwy bazy
+- Konfiguracja Security Group:
+  - port 5432 dostępny tylko z Security Group instancji EC2
+
+5.2. EC2
+- Utworzenie instancji t3.micro (Ubuntu)
+- Konfiguracja Security Group:
+  - 22 (SSH) ograniczony do mojego IP
+  - 80/443 (HTTP/HTTPS) publicznie (jeśli używam reverse proxy)
+  - (w wersji demo) port 5173/8080 można ograniczyć lub wystawić tylko na czas testów
+- Instalacja: git, nodejs 20, npm
+- Konfiguracja pliku backend/.env (DATABASE_URL, FRONTEND_ORIGIN)
+- Uruchomienie migracji i seeda
+
+SCREENY DO WSTAWIENIA:
+- Screen: EC2 instance running
+- Screen: RDS instance status + endpoint
+- Screen: Security Groups rules
+- Screen: aplikacja działa w przeglądarce
+
+
+6. Automatyzacja wdrożeń – CI/CD
+Narzędzie: GitHub Actions
+
+Pipeline:
+- Trigger: push do gałęzi main
+- Job build-and-test:
+  - npm ci w backend + npm test
+  - npm ci w frontend + npm run build
+- Job deploy:
+  - po SSH łączy się z EC2
+  - pobiera kod (clone/reset)
+  - instaluje zależności
+  - uruchamia migracje
+  - buduje frontend
+  - restartuje procesy (skrypt infra/restart.sh)
+
+Wymagane sekrety w repo GitHub:
+- EC2_HOST, EC2_USER, EC2_SSH_KEY (klucz prywatny)
+- REPO_SSH_URL (URL repo w formie SSH, np. git@github.com:user/repo.git)
+
+SCREENY DO WSTAWIENIA:
+- Screen: GitHub Actions – zielony przebieg pipeline’u
+
+
+7. Monitoring i bezpieczeństwo
+Monitoring:
+- CloudWatch metrics dla EC2: CPUUtilization, NetworkIn/Out
+- Health endpoint /api/health do testów dostępności
+
+Bezpieczeństwo:
+- Security Groups: ograniczenie SSH do mojego IP
+- RDS nieudostępnione publicznie; dostęp wyłącznie z EC2
+- Brak haseł w kodzie – konfiguracja przez plik .env / zmienne środowiskowe
+
+SCREENY DO WSTAWIENIA:
+- Screen: CloudWatch CPUUtilization w czasie testów
+- Screen: logi aplikacji (np. z plików lub CloudWatch)
+
+
+8. Testy
+8.1. Testy funkcjonalne (przykładowe przypadki)
+- (F1) Wyświetlenie listy miejsc – poprawne dane i statystyki ocen
+- (F2) Filtrowanie po mieście/kategorii – poprawne zawężenie wyników
+- (F3) Otworzenie szczegółów miejsca – wyświetlenie recenzji
+- (F4) Dodanie recenzji (rating 1–5) – pojawia się na liście, średnia ocena się aktualizuje
+- (F5) Walidacja: rating spoza 1..5 – backend zwraca błąd 400
+
+8.2. Testy obciążeniowe (opcjonalnie)
+- Narzędzie: k6 lub artillery
+- Scenariusz: 20–50 wirtualnych użytkowników przez 60–120 sekund na /api/places i /api/places/:id
+- Zapis: średni czas odpowiedzi, liczba żądań/sek
+- Korelacja: metryki CloudWatch w trakcie testu
+
+
+9. Napotkane problemy i rozwiązania (przykłady)
+- Problem: brak połączenia z RDS
+  - Rozwiązanie: poprawa Security Group (dodać inbound 5432 tylko z EC2 SG), sprawdzenie DATABASE_URL
+- Problem: CORS blokuje zapytania z frontendu
+  - Rozwiązanie: ustawienie FRONTEND_ORIGIN w backend/.env
+- Problem: brak uprawnień SSH w CI/CD
+  - Rozwiązanie: poprawne sekrety w GitHub (EC2_SSH_KEY) oraz wgranie klucza publicznego do ~/.ssh/authorized_keys na EC2
+
+
+10. Podsumowanie i możliwe rozszerzenia
+Podsumowanie:
+Projekt prezentuje kompletny proces: implementacja aplikacji, uruchomienie bazy, wdrożenie na AWS Free Tier, automatyzacja wdrożeń (CI/CD) oraz monitoring podstawowych metryk.
+
+Możliwe rozszerzenia:
+- logowanie użytkowników (JWT, Cognito)
+- upload zdjęć do S3
+- reverse proxy Nginx + HTTPS (Let’s Encrypt)
+- cache (Redis) i paginacja listy recenzji
+

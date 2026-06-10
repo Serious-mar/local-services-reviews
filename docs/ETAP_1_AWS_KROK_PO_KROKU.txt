@@ -1,0 +1,194 @@
+ETAP 1 — WDROŻENIE NA AWS (EC2 + RDS)
+=====================================
+Cel: uruchomić aplikację w chmurze i mieć materiał (screeny) pod ocenę 4,0.
+
+Szacowany czas: 60–90 minut (pierwszy raz).
+Potrzebujesz: konto AWS (Free Tier), karta (weryfikacja, bez opłat w Free Tier jeśli pilnujesz limitów).
+
+
+KROK 0 — Przygotowanie repo na GitHub (10 min)
+----------------------------------------------
+1. Utwórz konto na https://github.com (jeśli nie masz).
+2. Utwórz nowe repo (np. local-services-reviews), prywatne lub publiczne.
+3. W terminalu na swoim PC:
+
+   cd C:\Users\marce\Projects\local-services-reviews
+   git add .
+   git commit -m "Projekt: local services reviews"
+   git branch -M main
+   git remote add origin https://github.com/TWOJ_USER/local-services-reviews.git
+   git push -u origin main
+
+SCREEN DO WORDA (później): lista plików w repo na GitHub.
+
+
+KROK 1 — Wejście do AWS (2 min)
+-------------------------------
+1. Zaloguj się: https://console.aws.amazon.com
+2. U góry wybierz region, np. eu-central-1 (Frankfurt) — trzymaj się jednego regionu.
+
+
+KROK 2 — Utworzenie RDS PostgreSQL (15–20 min)
+----------------------------------------------
+1. Wyszukaj „RDS” → Create database.
+2. Ustawienia:
+   - Creation method: Standard create
+   - Engine: PostgreSQL (najnowsza wersja dostępna w Free Tier)
+   - Templates: Free tier
+   - DB instance identifier: reviews-db
+   - Master username: postgres
+   - Master password: (zapisz! np. silne hasło — będzie w DATABASE_URL)
+   - DB name: reviews
+   - Instance configuration: db.t3.micro lub db.t4g.micro (Free tier)
+   - Storage: domyślne (20 GB gp2/gp3)
+   - Connectivity:
+     - Public access: NO
+     - VPC security group: Create new → nazwa np. rds-reviews-sg
+   - Database authentication: Password authentication
+3. Create database — poczekaj aż Status = Available (5–15 min).
+
+4. Zapisz z ekranu szczegółów RDS:
+   - Endpoint (np. reviews-db.xxxx.eu-central-1.rds.amazonaws.com)
+   - Port: 5432
+
+SCREEN DO WORDA: RDS → Databases → reviews-db (Status Available + Endpoint).
+
+
+KROK 3 — Utworzenie EC2 (10 min)
+--------------------------------
+1. Wyszukaj „EC2” → Launch instance.
+2. Ustawienia:
+   - Name: reviews-app
+   - AMI: Ubuntu Server 22.04 LTS (Free tier eligible)
+   - Instance type: t2.micro lub t3.micro
+   - Key pair: Create new → nazwa np. reviews-key → pobierz plik .pem (ZACHOWAJ!)
+   - Network: domyślna VPC
+   - Security group: Create security group
+     - SSH (22): Source = My IP
+     - Custom TCP 8080: Source = 0.0.0.0/0  (backend API)
+     - Custom TCP 5173: Source = 0.0.0.0/0  (frontend)
+   - Storage: 8–20 GB (Free tier)
+3. Launch instance.
+4. Zapisz Public IPv4 address instancji (np. 3.120.xxx.xxx).
+
+SCREEN DO WORDA: EC2 → Instances → reviews-app (running + Public IP).
+
+
+KROK 4 — Połączenie Security Groups (RDS ↔ EC2) (5 min)
+--------------------------------------------------------
+RDS musi przyjmować połączenia TYLKO z EC2.
+
+1. EC2 → Security Groups → znajdź grupę przypisaną do instancji reviews-app (np. launch-wizard-1).
+   Zapisz Security group ID (sg-0abc...).
+
+2. RDS → Databases → reviews-db → Connectivity & security → kliknij VPC security group (rds-reviews-sg).
+
+3. Edit inbound rules → Add rule:
+   - Type: PostgreSQL
+   - Port: 5432
+   - Source: Custom → wklej Security group ID z EC2 (sg-0abc...)
+   - Save rules
+
+SCREEN DO WORDA: Inbound rules RDS (5432 tylko z SG EC2) + EC2 SG (22, 8080, 5173).
+
+
+KROK 5 — Połączenie SSH z EC2 (5 min)
+-------------------------------------
+Windows (PowerShell):
+
+   cd C:\Users\marce\Downloads
+   icacls reviews-key.pem /inheritance:r
+   icacls reviews-key.pem /grant:r "%USERNAME%:R"
+   ssh -i reviews-key.pem ubuntu@TWOJ_PUBLICZNY_IP_EC2
+
+(jeśli ssh nie działa: zainstaluj „OpenSSH Client” w Windows Optional Features)
+
+SCREEN DO WORDA: terminal z udanym logowaniem SSH.
+
+
+KROK 6 — Instalacja Node.js na EC2 (5 min)
+------------------------------------------
+Na EC2 (po SSH):
+
+   sudo apt-get update -y
+   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+   sudo apt-get install -y nodejs git
+   node -v
+   npm -v
+
+
+KROK 7 — Sklonowanie projektu i konfiguracja .env (10 min)
+----------------------------------------------------------
+Na EC2:
+
+   mkdir -p ~/apps
+   cd ~/apps
+   git clone https://github.com/TWOJ_USER/local-services-reviews.git
+   cd local-services-reviews
+
+Skopiuj i edytuj plik env:
+
+   cp backend/.env.aws.example backend/.env
+   nano backend/.env
+
+Uzupełnij (przykład):
+
+   PORT=8080
+   DATABASE_URL=postgres://postgres:TWOJE_HASLO_RDS@reviews-db.xxxx.eu-central-1.rds.amazonaws.com:5432/reviews
+   FRONTEND_ORIGIN=http://TWOJ_PUBLICZNY_IP_EC2:5173
+
+Zapisz: Ctrl+O, Enter, Ctrl+X.
+
+
+KROK 8 — Wdrożenie aplikacji (10 min)
+-------------------------------------
+Na EC2 w katalogu projektu:
+
+   chmod +x infra/*.sh
+   bash infra/deploy-on-ec2.sh
+
+Sprawdź w przeglądarce na PC:
+   http://TWOJ_PUBLICZNY_IP_EC2:8080/api/health   → {"ok":true,"db":true}
+   http://TWOJ_PUBLICZNY_IP_EC2:5173              → strona z listą miejsc
+
+SCREEN DO WORDA: health w przeglądarce + działająca lista miejsc + filtr.
+
+
+KROK 9 — CloudWatch (monitoring — 5 min)
+--------------------------------------
+1. AWS → CloudWatch → Metrics → All metrics → EC2 → Per-Instance Metrics.
+2. Wybierz instancję reviews-app.
+3. Zaznacz: CPUUtilization, NetworkIn, NetworkOut.
+4. Otwórz aplikację w kilku kartach / odśwież listę miejsc.
+5. Zrób screen wykresów.
+
+SCREEN DO WORDA: CloudWatch metrics dla EC2.
+
+
+KROK 10 — Testy funkcjonalne (tabela do Worda)
+----------------------------------------------
+| ID | Test | Oczekiwany wynik | Wynik |
+|----|------|------------------|-------|
+| F1 | Wejście na frontend (EC2:5173) | Lista miejsc | PASS/FAIL |
+| F2 | Filtr miasto=Kraków | Tylko Kraków | PASS/FAIL |
+| F3 | Szczegóły miejsca | Recenzje widoczne | PASS/FAIL |
+| F4 | Dodanie recenzji 5★ | Pojawia się na liście | PASS/FAIL |
+| F5 | Health /api/health | db:true | PASS/FAIL |
+
+
+CO DALEJ (ETAP 2 — CI/CD)
+-------------------------
+Po działającym EC2+RDS:
+- GitHub Actions + sekrety (EC2_HOST, EC2_USER, EC2_SSH_KEY)
+- Push na main → automatyczny deploy
+- Screen zielonego pipeline
+
+Szczegóły: docs/ETAP_2_CI_CD.txt (po zakończeniu Etapu 1).
+
+
+NAJCZĘSTSZE PROBLEMY
+--------------------
+- health db:false → zły DATABASE_URL lub RDS SG nie pozwala na EC2
+- Failed to fetch na froncie → zły FRONTEND_ORIGIN w backend/.env lub port 8080 zamknięty w SG
+- Nie mogę wejść SSH → port 22 tylko z „My IP”, sprawdź czy Twoje IP się nie zmieniło
+- RDS długo się tworzy → poczekaj na Status Available

@@ -1,0 +1,43 @@
+ETAP 2 — CI/CD (GitHub Actions → EC2)
+=====================================
+Wykonuj DOPIERO gdy Etap 1 działa (health db:true na EC2).
+
+KROK 1 — Klucz SSH dla GitHub Actions
+-------------------------------------
+Na swoim PC wygeneruj osobny klucz (nie używaj reviews-key.pem do Actions):
+
+   ssh-keygen -t ed25519 -f github-deploy-key -N ""
+
+- Plik github-deploy-key     → prywatny (sekret w GitHub)
+- Plik github-deploy-key.pub → publiczny (na EC2)
+
+Na EC2:
+
+   echo "WKLEJ_ZAWARTOSC_github-deploy-key.pub" >> ~/.ssh/authorized_keys
+
+KROK 2 — Sekrety w GitHub
+-------------------------
+Repo → Settings → Secrets and variables → Actions → New repository secret:
+
+| Nazwa        | Wartość |
+|--------------|---------|
+| EC2_HOST     | Publiczny IP EC2 (np. 3.120.xxx.xxx) |
+| EC2_USER     | ubuntu |
+| EC2_SSH_KEY  | cała zawartość pliku github-deploy-key (prywatny) |
+| REPO_HTTPS_URL | https://github.com/TWOJ_USER/local-services-reviews.git |
+
+KROK 3 — Push na main
+---------------------
+   git add .
+   git commit -m "CI/CD deploy"
+   git push origin main
+
+KROK 4 — Sprawdź Actions
+------------------------
+GitHub → Actions → workflow CI/CD → zielony check.
+
+SCREEN DO WORDA: zielony pipeline CI/CD.
+
+KROK 5 — Weryfikacja po deploy
+------------------------------
+   curl http://TWOJ_IP:8080/api/health
